@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Киноклуб · MovieLens</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#25251f; background:#f6f3eb; font:16px/1.45 system-ui,sans-serif }
+main { max-width:1100px; margin:auto; padding:32px 5% }
+header, .heading { display:flex; align-items:center; justify-content:space-between; gap:16px }
+header { border-bottom:2px solid; padding-bottom:16px; font-size:14px }
+header b { font-size:22px; letter-spacing:-1px }
+header span, small, p { color:#625e54 }
+h1 { font:normal clamp(38px,6vw,72px)/1.08 Georgia,serif; letter-spacing:-.04em; margin:40px 0 12px }
+h2 { font-size:19px; margin:0 }
+p { margin:0 0 28px }
+section { display:grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap:6% }
+button, input { font:inherit; color:inherit }
+button { cursor:pointer; padding:0; background:none; border:none; text-align:left }
+button:hover { color:#ac3e24 }
+input { width:100%; padding:13px 15px; border:1px solid #968e80; border-radius:6px; background:#fffdf8; margin:16px 0 6px }
+.heading button { font-size:14px; text-decoration:underline }
+#chosen { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px }
+#chosen button { background:#184b42; color:white; border-radius:5px; font-size:14px; padding:6px 10px }
+#matches { max-height:430px; overflow:auto }
+#matches button { display:flex; justify-content:space-between; width:100%; gap:14px; border-bottom:1px solid #dcd7cc; padding:12px 5px }
+#matches button::after { content:'+'; color:#a03c21 }
+ol { padding:0; margin:16px 0; list-style:none; counter-reset:rank }
+li { display:grid; grid-template-columns:42px 1fr; border-top:1px solid #d2ccbf; padding:12px 0 }
+li::before { counter-increment:rank; content:counter(rank, decimal-leading-zero); font:italic 23px Georgia; color:#a03c21 }
+li strong { display:block; font-size:17px }
+small { display:block; margin-top:4px }
+#status { color:#903216 }
+@media(max-width:700px){section{display:block} #matches{max-height:210px} article{margin-top:32px}}
+</style>
+<main>
+  <header><b>Киноклуб</b><span>MovieLens 100K · 1997–1998</span></header>
+  <h1>Что посмотреть дальше?</h1>
+  <p>Выберите до 20 любимых фильмов. Названия в каталоге на английском.</p>
+  <section>
+    <div>
+      <div class="heading"><h2 id="count">Мой выбор</h2><button id="clear" hidden>Очистить</button></div>
+      <div id="chosen"></div>
+      <input id="query" type="search" aria-label="Поиск фильма" placeholder="Например, Star Wars">
+      <div id="matches"></div>
+      <div role="alert" id="status"></div>
+    </div>
+    <article aria-live="polite"><h2 id="title">Популярные фильмы</h2><ol id="list"></ol></article>
+  </section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const likes = new Map();
+let searchVersion = 0;
+let rankVersion = 0;
+
+function button(text, action) {
+  const element = document.createElement('button');
+  element.textContent = text;
+  element.onclick = action;
+  return element;
+}
+
+async function search() {
+  const version = ++searchVersion;
+  const response = await fetch('/search?q=' + encodeURIComponent(byId('query').value));
+  if (!response.ok) throw Error();
+  const movies = await response.json();
+  if (version !== searchVersion) return;
+  const options = movies.filter(movie => !likes.has(movie.id)).slice(0, 10);
+  const matches = byId('matches');
+  matches.replaceChildren();
+  if (likes.size === 20) {
+    matches.textContent = 'Чтобы добавить фильм, уберите один из выбранных.';
+    return;
+  }
+  if (!options.length) matches.textContent = 'Других совпадений нет.';
+  for (const movie of options) {
+    matches.append(button(movie.title, () => {
+      likes.set(movie.id, movie.title);
+      byId('query').value = '';
+      refresh();
+    }));
+  }
+}
+
+async function rank() {
+  const version = ++rankVersion;
+  const response = await fetch('/recommend', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({likes:[...likes.keys()]})
+  });
+  if (!response.ok) throw Error();
+  const data = await response.json();
+  if (version !== rankVersion) return;
+  byId('title').textContent = likes.size ? 'Рекомендации для вас' : 'Популярные фильмы';
+  byId('list').replaceChildren();
+  for (const movie of data.items) {
+    const row = document.createElement('li');
+    const text = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = movie.title;
+    text.append(name);
+    if (movie.reason) {
+      const reason = document.createElement('small');
+      reason.textContent = 'Наибольший вклад — ' + movie.reason;
+      text.append(reason);
+    }
+    row.append(text);
+    byId('list').append(row);
+  }
+}
+
+function failed() {
+  byId('status').textContent = 'Нет ответа от сервера. Обновите страницу.';
+}
+
+function refresh() {
+  byId('status').textContent = '';
+  byId('chosen').replaceChildren();
+  byId('count').textContent = 'Мой выбор · ' + likes.size + '/20';
+  byId('clear').hidden = !likes.size;
+  for (const [id, title] of likes) {
+    byId('chosen').append(button(title + ' ×', () => { likes.delete(id); refresh(); }));
+  }
+  search().catch(failed);
+  rank().catch(failed);
+}
+byId('clear').onclick = () => { likes.clear(); refresh(); };
+byId('query').oninput = () => search().catch(failed);
+refresh();
+</script>
+</html>
